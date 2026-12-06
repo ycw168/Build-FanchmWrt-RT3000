@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 env:
-  REPO_URL: https://github.com/fanchmwrt/fanchmwrt.git
+  REPO_URL: https://github.com
   REPO_BRANCH: fanchmwrt-25.12.6
   CONFIG_FILE: .config
 
@@ -30,18 +30,19 @@ jobs:
         run: |
           git clone --depth 1 $REPO_URL -b $REPO_BRANCH openwrt
 
-      - name: 添加 PassWall2 与 Argon 主题源
-        working-directory: ./openwrt
-        run: |
-          sed -i '1i src-git passwall_packages https://github.com' feeds.conf.default
-          sed -i '2i src-git passwall2 https://github.com' feeds.conf.default
-          git clone --depth 1 https://github.com/jerrykuku/luci-theme-argon.git package/luci-theme-argon
-
-      - name: 更新与安装 Feeds 插件源
+      - name: 更新与安装基础 Feeds 源
         working-directory: ./openwrt
         run: |
           ./scripts/feeds update -a
+          rm -rf feeds/packages/net/{xray-core,v2ray-geodata,sing-box,chinadns-ng,dns2socks,hysteria,ipt2socks,microsocks,naiveproxy,shadowsocks-rust,simple-obfs,tcping,trojan-plus,tuic-client,v2ray-plugin}
           ./scripts/feeds install -a
+
+      - name: 克隆 PassWall2 与 Argon 主题到 package 目录
+        working-directory: ./openwrt
+        run: |
+          git clone --depth 1 https://github.com package/passwall-packages
+          git clone --depth 1 https://github.com package/passwall2
+          git clone --depth 1 https://github.com package/luci-theme-argon
 
       - name: 加载自定义配置文件
         run: |
