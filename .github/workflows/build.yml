@@ -1,0 +1,56 @@
+name: Build FanchmWrt for H3C RT3000
+
+on:
+  workflow_dispatch: # 允许在网页端手动点击触发编译
+
+env:
+  REPO_URL: https://github.com/fanchmwrt/fanchmwrt.git
+  REPO_BRANCH: main # 请核对源码仓库的默认分支名，可能是 main 或 master
+  CONFIG_FILE: .config
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout 当前仓库
+        uses: actions/checkout@v4
+
+      - name: 安装编译环境依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get -y install build-essential asciidoc binutils bzip2 gawk gettext git libncurses5-dev libz-dev patch python3 python2.7 unzip zlib1g-dev lib32gcc-s1 libc6-dev-i386 subversion flex uglifyjs git-core gcc-multilib p7zip p7zip-full msmtp libssl-dev texinfo libglib2.0-dev xmlto qemu-utils upx libelf-dev autoconf automake libtool autopoint device-tree-compiler g++-multilib antlr3 gperf wget curl swig rsync
+
+      - name: 拉取 FanchmWrt 源码
+        run: |
+          git clone --depth 1 $REPO_URL -b $REPO_BRANCH openwrt
+
+      - name: 更新与安装 Feeds 插件源
+        working-directory: ./openwrt
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: 加载自定义配置文件
+        run: |
+          [ -e $CONFIG_FILE ] && cp $CONFIG_FILE openwrt/.config
+          cd openwrt
+          make defconfig
+
+      - name: 下载编译所需软件包源码
+        working-directory: ./openwrt
+        run: |
+          make download -j8
+          find dl -size -1024c -exec ls -l {} \;
+          find dl -size -1024c -exec rm -f {} \;
+
+      - name: 开始多线程编译固件
+        working-directory: ./openwrt
+        run: |
+          make -j$(nproc) || make -j1 V=s
+
+      - name: 打包并上传固件产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: H3C-RT3000-Firmware
+          path: openwrt/bin/targets/*/*/*.bin
