@@ -4,9 +4,10 @@ on:
   workflow_dispatch:
 
 env:
-  REPO_URL: https://github.com
-  REPO_BRANCH: fanchmwrt-25.12.6
-  CONFIG_FILE: .config
+  GH_HOST: "https://github.com"
+  REPO_PATH: "fanchmwrt/fanchmwrt.git"
+  REPO_BRANCH: "fanchmwrt-25.12.6"
+  CONFIG_FILE: ".config"
 
 jobs:
   build:
@@ -28,7 +29,7 @@ jobs:
 
       - name: 拉取 FanchmWrt 源码
         run: |
-          git clone --depth 1 $REPO_URL -b $REPO_BRANCH openwrt
+          git clone --depth 1 "${GH_HOST}/${REPO_PATH}" -b "${REPO_BRANCH}" openwrt
 
       - name: 更新与安装基础 Feeds 源
         working-directory: ./openwrt
@@ -40,13 +41,13 @@ jobs:
       - name: 克隆 PassWall2 与 Argon 主题到 package 目录
         working-directory: ./openwrt
         run: |
-          git clone --depth 1 https://github.com package/passwall-packages
-          git clone --depth 1 https://github.com package/passwall2
-          git clone --depth 1 https://github.com package/luci-theme-argon
+          git clone --depth 1 "${GH_HOST}/Openwrt-Passwall/openwrt-passwall-packages.git" package/passwall-packages
+          git clone --depth 1 "${GH_HOST}/Openwrt-Passwall/openwrt-passwall2.git" package/passwall2
+          git clone --depth 1 "${GH_HOST}/jerrykuku/luci-theme-argon.git" package/luci-theme-argon
 
       - name: 加载自定义配置文件
         run: |
-          [ -e $CONFIG_FILE ] && cp $CONFIG_FILE openwrt/.config
+          [ -e "$CONFIG_FILE" ] && cp "$CONFIG_FILE" openwrt/.config
           cd openwrt
           make defconfig
 
