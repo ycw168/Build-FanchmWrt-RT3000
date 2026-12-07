@@ -42,6 +42,7 @@ jobs:
         working-directory: ./openwrt
         run: |
           git clone --depth 1 "${GH_HOST}/Openwrt-Passwall/openwrt-passwall-packages.git" package/passwall-packages
+          rm -rf package/passwall-packages/v2ray-plugin
           git clone --depth 1 "${GH_HOST}/Openwrt-Passwall/openwrt-passwall2.git" package/passwall2
           git clone --depth 1 "${GH_HOST}/jerrykuku/luci-theme-argon.git" package/luci-theme-argon
 
