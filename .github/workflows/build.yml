@@ -48,9 +48,15 @@ jobs:
 
       - name: 加载自定义配置文件
         run: |
-          [ -e "$CONFIG_FILE" ] && cp "$CONFIG_FILE" openwrt/.config
+          cp "$CONFIG_FILE" openwrt/.config
           cd openwrt
+          DEV_NAME=$(grep -oE 'define Device/h3c_magic-nx30-pro[^ ]*ubootmod' target/linux/mediatek/image/filogic.mk | head -n1 | cut -d'/' -f2)
+          if [ -n "$DEV_NAME" ]; then
+            sed -i '/CONFIG_TARGET_mediatek_filogic_DEVICE_/d' .config
+            echo "CONFIG_TARGET_mediatek_filogic_DEVICE_${DEV_NAME}=y" >> .config
+          fi
           make defconfig
+          grep -E "CONFIG_TARGET_mediatek_filogic_DEVICE_h3c_magic-nx30-pro.*=y" .config || { echo "错误：未选中 H3C 机型！"; exit 1; }
 
       - name: 下载编译所需软件包源码
         working-directory: ./openwrt
