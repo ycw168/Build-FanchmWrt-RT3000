@@ -46,17 +46,14 @@ jobs:
           git clone --depth 1 "${GH_HOST}/Openwrt-Passwall/openwrt-passwall2.git" package/passwall2
           git clone --depth 1 "${GH_HOST}/jerrykuku/luci-theme-argon.git" package/luci-theme-argon
 
-      - name: 加载自定义配置文件
+      - name: 适配大分区并加载自定义配置
         run: |
           cp "$CONFIG_FILE" openwrt/.config
           cd openwrt
-          DEV_NAME=$(grep -oE 'define Device/h3c_magic-nx30-pro[^ ]*ubootmod' target/linux/mediatek/image/filogic.mk | head -n1 | cut -d'/' -f2)
-          if [ -n "$DEV_NAME" ]; then
-            sed -i '/CONFIG_TARGET_mediatek_filogic_DEVICE_/d' .config
-            echo "CONFIG_TARGET_mediatek_filogic_DEVICE_${DEV_NAME}=y" >> .config
-          fi
+          sed -i 's/0x580000 0x4000000/0x580000 0x7000000/g' target/linux/mediatek/dts/mt7981b-h3c-magic-nx30-pro*.dts* 2>/dev/null || true
+          sed -i 's/IMAGE_SIZE := 65536k/IMAGE_SIZE := 114688k/g' target/linux/mediatek/image/filogic.mk
           make defconfig
-          grep -E "CONFIG_TARGET_mediatek_filogic_DEVICE_h3c_magic-nx30-pro.*=y" .config || { echo "错误：未选中 H3C 机型！"; exit 1; }
+          grep -q "CONFIG_TARGET_mediatek_filogic_DEVICE_h3c_magic-nx30-pro=y" .config || { echo "错误：未选中 H3C 机型！"; grep -i "h3c" target/linux/mediatek/image/filogic.mk || true; exit 1; }
 
       - name: 下载编译所需软件包源码
         working-directory: ./openwrt
@@ -75,5 +72,4 @@ jobs:
         with:
           name: H3C-RT3000-Firmware
           path: |
-            openwrt/bin/targets/mediatek/filogic/*.itb
-            openwrt/bin/targets/mediatek/filogic/*.bin
+            openwrt/bin/targets/mediatek/filogic/*h3c_magic-nx30-pro*
