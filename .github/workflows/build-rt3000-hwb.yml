@@ -11,12 +11,20 @@ on:
         description: 'Branch / tag / commit'
         required: true
         default: 'main'
+      golang_branch:
+        description: 'sbwml/packages_lang_golang branch'
+        required: true
+        default: '24.x'
       enable_oaf:
         description: 'Include OpenAppFilter (OAF) core & LuCI'
         type: boolean
         default: true
       enable_passwall:
         description: 'Include PassWall + Xray-core (v2)'
+        type: boolean
+        default: true
+      publish_release:
+        description: 'Publish compiled firmware to GitHub Releases'
         type: boolean
         default: true
       clean_ccache:
@@ -56,9 +64,12 @@ jobs:
             xxd zlib1g-dev zstd
 
       - name: Clone base firmware source
+        id: clone_src
         run: |
           git clone --depth 1 --branch "${{ inputs.repo_ref }}" "${{ inputs.repo_url }}" openwrt || \
             (git clone "${{ inputs.repo_url }}" openwrt && cd openwrt && git checkout "${{ inputs.repo_ref }}")
+          SRC_SHA=$(git -C openwrt rev-parse --short HEAD 2>/dev/null || echo "local")
+          echo "src_sha=${SRC_SHA}" >> "$GITHUB_OUTPUT"
 
       - name: Cache feeds & ccache
         uses: actions/cache@v4
@@ -66,11 +77,11 @@ jobs:
           path: |
             ~/.ccache
             openwrt/dl
-          key: openwrt-hwb-pw-${{ hashFiles('.github/workflows/build-rt3000-hwb.yml') }}-${{ inputs.repo_ref }}
+          key: openwrt-hwb-pw-go-${{ hashFiles('.github/workflows/build-rt3000-hwb.yml') }}-${{ inputs.repo_ref }}-${{ inputs.golang_branch }}
           restore-keys: |
-            openwrt-hwb-pw-
+            openwrt-hwb-pw-go-
 
-      - name: Add PassWall & OAF sources and update feeds
+      - name: Add PassWall, OAF and replace golang
         run: |
           cd openwrt
 
@@ -82,12 +93,19 @@ jobs:
 
           ./scripts/feeds update -a
 
-          # 优先安装 PassWall 依赖包，避免与官方 feeds 同名包冲突
+          # 自动替换新版 golang（防止 xray-core 编译因 Go 版本过旧失败）
           if [ "${{ inputs.enable_passwall }}" = "true" ]; then
+            rm -rf feeds/packages/lang/golang package/feeds/packages/golang
+            git clone --depth 1 --branch "${{ inputs.golang_branch }}" \
+              https://github.com/sbwml/packages_lang_golang.git feeds/packages/lang/golang
             ./scripts/feeds install -a -f -p passwall_packages
             ./scripts/feeds install -a -f -p passwall_luci
           fi
+
           ./scripts/feeds install -a
+
+          # 校验 golang 版本定义
+          grep -rnE "GO_VERSION_MAJOR_MINOR|PKG_VERSION:=" feeds/packages/lang/golang/golang/Makefile | head -n 5 || true
 
           if [ "${{ inputs.enable_oaf }}" = "true" ]; then
             rm -rf package/OpenAppFilter
@@ -178,11 +196,15 @@ jobs:
           fi
           make -j$(nproc) || make -j1 V=s
 
-      - name: Collect HW-B artifacts
+      - name: Collect HW-B artifacts and checksums
+        id: pack
         run: |
           mkdir -p artifacts
           find openwrt/bin/targets -type f \( -name "*rc3000-v1*" -o -name "*HW-B*" -o -name "*.manifest" -o -name "*sha256*" \) -exec cp -v {} artifacts/ \;
+          (cd artifacts && sha256sum *.bin > SHA256SUMS.txt 2>/dev/null || true)
           ls -lh artifacts/
+          TAG_NAME="rt3000-hwb-$(date -u +%Y%m%d-%H%M)-${{ steps.clone_src.outputs.src_sha }}"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
@@ -190,3 +212,19 @@ jobs:
           name: h3c-rt3000-HW-B-fanchwrt-passwall
           path: artifacts/
           if-no-files-found: error
+
+      - name: Publish to GitHub Releases
+        if: inputs.publish_release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.pack.outputs.tag_name }}
+          name: H3C RT3000 (HW-B) Firmware (${{ steps.pack.outputs.tag_name }})
+          body: |
+            - Target: H3C Magic RT3000 (HW-B / `h3c_magic-rc3000-v1`)
+            - Base Repo: `${{ inputs.repo_url }}` (`${{ inputs.repo_ref }}`, `${{ steps.clone_src.outputs.src_sha }}`)
+            - Go Toolchain: `sbwml/packages_lang_golang` (`${{ inputs.golang_branch }}`)
+            - OpenAppFilter (OAF): `${{ inputs.enable_oaf }}`
+            - PassWall + Xray-core: `${{ inputs.enable_passwall }}`
+          files: artifacts/*
+          draft: false
+          prerelease: false
