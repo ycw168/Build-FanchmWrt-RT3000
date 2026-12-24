@@ -1,4 +1,4 @@
-name: Build H3C RT3000 (HW-B) FanchmWrt-style Firmware
+name: Build H3C RT3000 (HW-B) FanchmWrt + PassWall (Xray)
 
 on:
   workflow_dispatch:
@@ -13,6 +13,10 @@ on:
         default: 'main'
       enable_oaf:
         description: 'Include OpenAppFilter (OAF) core & LuCI'
+        type: boolean
+        default: true
+      enable_passwall:
+        description: 'Include PassWall + Xray-core (v2)'
         type: boolean
         default: true
       clean_ccache:
@@ -62,14 +66,27 @@ jobs:
           path: |
             ~/.ccache
             openwrt/dl
-          key: openwrt-hwb-${{ hashFiles('.github/workflows/build-rt3000-hwb.yml') }}-${{ inputs.repo_ref }}
+          key: openwrt-hwb-pw-${{ hashFiles('.github/workflows/build-rt3000-hwb.yml') }}-${{ inputs.repo_ref }}
           restore-keys: |
-            openwrt-hwb-
+            openwrt-hwb-pw-
 
-      - name: Prepare feeds and inject OpenAppFilter
+      - name: Add PassWall & OAF sources and update feeds
         run: |
           cd openwrt
+
+          if [ "${{ inputs.enable_passwall }}" = "true" ]; then
+            sed -i '/passwall/d' feeds.conf.default
+            echo "src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git;main" >> feeds.conf.default
+            echo "src-git passwall_luci https://github.com/Openwrt-Passwall/openwrt-passwall.git;main" >> feeds.conf.default
+          fi
+
           ./scripts/feeds update -a
+
+          # 优先安装 PassWall 依赖包，避免与官方 feeds 同名包冲突
+          if [ "${{ inputs.enable_passwall }}" = "true" ]; then
+            ./scripts/feeds install -a -f -p passwall_packages
+            ./scripts/feeds install -a -f -p passwall_luci
+          fi
           ./scripts/feeds install -a
 
           if [ "${{ inputs.enable_oaf }}" = "true" ]; then
@@ -77,15 +94,11 @@ jobs:
             git clone --depth 1 https://github.com/destan19/OpenAppFilter.git package/OpenAppFilter
           fi
 
-      - name: Generate and verify .config for HW-B (IPQ5000 + QCA8337)
+      - name: Generate and verify .config for HW-B
         run: |
           cd openwrt
 
-          # 自动识别目标架构前缀（qualcommax 或 ipq50xx）
-          if grep -rq "DEVICE_h3c_magic-rc3000-v1" target/linux/; then
-            SUBTARGET_LINE=$(grep -rn "DEVICE_h3c_magic-rc3000-v1" target/linux/ | head -n 1)
-            echo "Found HW-B target definition: ${SUBTARGET_LINE}"
-          else
+          if ! grep -rq "DEVICE_h3c_magic-rc3000-v1" target/linux/; then
             echo "::error::未在 target/linux/ 中找到 h3c_magic-rc3000-v1 (HW-B) 定义，请检查上游仓库分支！"
             exit 1
           fi
@@ -103,7 +116,7 @@ jobs:
           CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
           CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
 
-          # ZRAM 内存压缩（适配 256MB 内存）
+          # ZRAM 内存压缩（256MB 内存运行 OAF + Xray 必选）
           CONFIG_PACKAGE_zram-swap=y
           CONFIG_PACKAGE_kmod-zram=y
           EOF
@@ -117,14 +130,37 @@ jobs:
           EOF
           fi
 
+          if [ "${{ inputs.enable_passwall }}" = "true" ]; then
+            cat << 'EOF' >> .config
+          # PassWall + Xray-core 精简组合
+          CONFIG_PACKAGE_luci-app-passwall=y
+          CONFIG_PACKAGE_luci-i18n-passwall-zh-cn=y
+          CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Xray=y
+          CONFIG_PACKAGE_luci-app-passwall_INCLUDE_ChinaDNS_NG=y
+          CONFIG_PACKAGE_xray-core=y
+          CONFIG_PACKAGE_chinadns-ng=y
+          CONFIG_PACKAGE_v2ray-geoip=y
+          CONFIG_PACKAGE_v2ray-geosite=y
+          CONFIG_PACKAGE_curl=y
+          CONFIG_PACKAGE_ca-bundle=y
+
+          # 禁用冗余代理内核，节省 Flash 与内存
+          # CONFIG_PACKAGE_luci-app-passwall_INCLUDE_SingBox is not set
+          # CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Hysteria is not set
+          # CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Brook is not set
+          # CONFIG_PACKAGE_luci-app-passwall_INCLUDE_NaiveProxy is not set
+          # CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Shadowsocks_Rust_Client is not set
+          # CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Trojan_Plus is not set
+          EOF
+          fi
+
           make defconfig
 
-          # 强校验：确保 HW-B 机型未被 make defconfig 丢弃
           if ! grep -q "CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_h3c_magic-rc3000-v1=y" .config; then
-            echo "::error::CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_h3c_magic-rc3000-v1 未生效，请核对仓库内实际的 TARGET 名称！"
-            grep "DEVICE_h3c" .config || true
+            echo "::error::HW-B 机型配置未生效！"
             exit 1
           fi
+          grep -E "rc3000-v1|passwall|xray-core|oaf|zram" .config
 
       - name: Download source packages
         run: |
@@ -151,6 +187,6 @@ jobs:
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: h3c-rt3000-HW-B-fanchwrt
+          name: h3c-rt3000-HW-B-fanchwrt-passwall
           path: artifacts/
           if-no-files-found: error
